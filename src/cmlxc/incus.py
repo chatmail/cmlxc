@@ -11,6 +11,7 @@ a container must be destroyed before switching drivers.
 import ipaddress
 import json
 import subprocess
+from functools import cached_property
 from pathlib import Path
 
 from xdg_base_dirs import xdg_config_home
@@ -83,6 +84,17 @@ class Incus:
                 check=True,
             )
         self.ssh_config_path = self.config_dir / "ssh-config"
+
+    @cached_property
+    def bridge_subnet(self):
+        """Return the IPv4 subnet of incusbr0, used to filter container IPs."""
+        result = self.run(["network", "get", "incusbr0", "ipv4.address"], check=False)
+        if result.returncode == 0 and result.stdout.strip():
+            try:
+                return ipaddress.ip_network(result.stdout.strip(), strict=False)
+            except ValueError:
+                pass
+        return None
 
     def write_ssh_config(self):
         """Write ``ssh-config`` mapping all containers to their IPs."""
@@ -217,7 +229,7 @@ class Incus:
             containers.append(
                 {
                     "name": name,
-                    "ip": _extract_ip(net, "inet"),
+                    "ip": _extract_ip(net, "inet", subnet=self.bridge_subnet),
                     "ipv6": _extract_ip(net, "inet6"),
                     "domain": config.get(LABEL_DOMAIN, f"{name}{DOMAIN_SUFFIX}"),
                     "status": ct.get("status", "Unknown"),
