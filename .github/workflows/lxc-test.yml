@@ -174,7 +174,16 @@ jobs:
         run: |
           for c in $(incus list -c n --format csv); do
             echo "::group::Logs for $c"
-            incus exec "$c" -- journalctl -p warning --no-pager -n 100 || true
+            if incus exec "$c" -- docker info >/dev/null 2>&1; then
+              incus exec "$c" -- bash -c 'docker ps -a;
+                docker logs chatmail --tail 80 2>&1;
+                docker inspect chatmail --format "{{json .State.Health}}";
+                docker exec chatmail systemctl --failed --no-pager 2>&1' || true
+              # dockerd and containerd log at info, so drop the severity filter.
+              incus exec "$c" -- journalctl --no-pager -n 200 || true
+            else
+              incus exec "$c" -- journalctl -p warning --no-pager -n 100 || true
+            fi
             echo "::endgroup::"
           done
 
