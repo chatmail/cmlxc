@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from cmlxc.cli import get_parser, upgrade_cmd
 from cmlxc.driver_base import SourceSpec, parse_source, validate_relay_name
 from cmlxc.driver_cmdeploy import get_ini_overrides
 from cmlxc.driver_cmrelay import installer_url
@@ -102,3 +103,9 @@ def test_installer_url(tag, arch, expected_asset):
         assert url is None
     else:
         assert url.endswith(f"/v0.6.0/{expected_asset}")
+
+
+def test_upgrade_parses_multiple_names():
+    args = get_parser().parse_args(["dist-upgrade", "cm0", "cm1"])
+    assert args.func is upgrade_cmd
+    assert args.names == ["cm0", "cm1"]
