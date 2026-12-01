@@ -9,9 +9,14 @@ import re
 import time
 from pathlib import Path
 
-from cmlxc.container import SetupError
+from cmlxc.container import SetupError, address_records
 from cmlxc.driver_base import Driver, parse_source
-from cmlxc.driver_cmdeploy import CmdeployDriver, get_ini_overrides
+from cmlxc.driver_cmdeploy import (
+    CmdeployDriver,
+    ensure_ipv6_known,
+    get_ini_overrides,
+    verify_dual_stack_zone,
+)
 from cmlxc.driver_madmail import RELEASED_TAG_RE
 
 CMRELAY = "cmrelay"
@@ -131,7 +136,8 @@ class CmrelayDriver(Driver):
         # A cached base image carries the nameservers of the host that built it.
         self.ct.setup_resolvconf_localchat_nameserver(dns_ct.ipv4)
         domain = self.get_test_domain_or_ip()
-        dns_ct.set_dns_records(domain, f"{domain}. 3600 IN A {self.ct.ipv4}")
+        ensure_ipv6_known(self.ct)
+        dns_ct.set_dns_records(domain, address_records(self.ct))
 
         with self.out.section(f"cmrelay install: {self.ct.shortname} ({domain})"):
             self.push_payload()
@@ -144,7 +150,9 @@ class CmrelayDriver(Driver):
         with self.out.section(f"Loading DNS zone: {self.ct.shortname}"):
             zone_path = "/root/chatmail.zone"
             self.ct.bash(f"{CMRELAY_BIN} dns --zonefile {zone_path}")
-            dns_ct.set_dns_records(domain, self.ct.bash(f"cat {zone_path}"))
+            zone_content = self.ct.bash(f"cat {zone_path}")
+            verify_dual_stack_zone(self.ct, zone_content)
+            dns_ct.set_dns_records(domain, zone_content)
             self.ct.bash("systemctl restart unbound filtermail-incoming")
 
         with self.out.section("Verifying DNS records"):
