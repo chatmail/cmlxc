@@ -4,11 +4,9 @@ Contains the DockerDriver (``cmlxc docker deploy``).
 """
 
 import os
-import re
 import shlex
 import subprocess
 import time
-from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from cmlxc.container import SetupError
@@ -20,6 +18,7 @@ from cmlxc.driver_cmdeploy import (
     run_test_cmdeploy,
     write_ini,
 )
+from cmlxc.driver_cmrelay import CMRELAY_BIN
 
 DOCKER = "docker"
 DOCKER_COMPOSE_SERVICE = "chatmail"
@@ -29,34 +28,9 @@ DEFAULT_COMPOSE_URL = (
     "https://raw.githubusercontent.com/chatmail/docker/main/docker-compose.yaml"
 )
 
-# Validates the TAG portion of ``docker:TAG``.  Allows colons and slashes
-# so users can pass ``image:version`` or ``registry/repo:tag`` forms.
-_DOCKER_TAG_RE = re.compile(r"^[a-zA-Z0-9._:/-]+$")
-
-
-def _parse_inject_tag(source_arg):
-    """Extract and validate tag from a ``docker:TAG`` source argument.
-
-    Returns the tag string if *source_arg* starts with ``docker:`` and the
-    tag passes validation, ``None`` if the prefix is absent, or raises
-    ``ValueError`` if the prefix is present but the tag is empty/malformed.
-    """
-    if not source_arg.startswith("docker:"):
-        return None
-    tag = source_arg[len("docker:") :]
-    if not tag or not _DOCKER_TAG_RE.match(tag):
-        raise ValueError(f"Invalid Docker tag: {tag!r}")
-    return tag
-
-
 # -------------------------------------------------------------------
 # Image helpers
 # -------------------------------------------------------------------
-
-
-def image_tag(sha):
-    """Docker image tag for a given git SHA."""
-    return f"{DOCKER_IMAGE_TAG}:{sha[:12]}"
 
 
 def ensure_docker(ct):
@@ -91,81 +65,39 @@ def inject_image_from_host(ct, tag, out):
 
 
 def pull_image(ct, tag, out):
-    """Pull a Docker image from GHCR into a container and tag locally.
+    """Pull a Docker image from GHCR into a container and tag it locally.
 
-    Returns the relay git SHA extracted from image labels, or None.
+    Returns True on success.
     """
-    ref = f"{GHCR_IMAGE}:{tag}"
+    ref = shlex.quote(f"{GHCR_IMAGE}:{tag}")
     ensure_docker(ct)
     out.print(f"  Pulling {ref} ...")
     try:
         ct.bash(f"docker pull {ref}")
     except subprocess.CalledProcessError:
         out.red(f"  Failed to pull {ref}")
-        return None
+        return False
     ct.bash(f"docker tag {ref} {DOCKER_IMAGE_TAG}:latest")
-    sha = get_image_label_sha(ct, ref)
-    if sha:
-        local_tag = image_tag(sha)
-        ct.bash(f"docker tag {ref} {local_tag}")
-        out.print(f"  Tagged as {local_tag}")
-        return sha
-    out.print(f"  Pulled {ref} (no SHA label found)")
-    return None
+    return True
+
+
+def get_image_label(ct, tag, label):
+    """Return the value of *label* on image *tag*, or None."""
+    value = ct.bash_get(
+        f"docker inspect {tag} --format '{{{{index .Config.Labels \"{label}\"}}}}'"
+    )
+    return value.strip() if value and value.strip() else None
 
 
 def get_image_label_sha(ct, tag):
     """Read the relay commit SHA from a Docker image's OCI labels."""
-    sha = ct.bash_get(
-        f"docker inspect {tag}"
-        " --format '{{index .Config.Labels \"org.opencontainers.image.revision\"}}'"
-    )
-    return sha.strip() if sha and sha.strip() else None
+    return get_image_label(ct, tag, "org.opencontainers.image.revision")
 
 
-def dump_docker_diagnostics(ct, out, tail=80):
-    """Print the post-mortem log set for a failed Docker relay.
-
-    Runs when the deploy-time healthcheck times out.
-    """
-    svc = DOCKER_COMPOSE_SERVICE
-    sections = [
-        (
-            f"docker logs {svc} (last {tail})",
-            f"docker logs {svc} --tail {tail} 2>&1",
-        ),
-        (
-            "healthcheck state",
-            f"docker inspect {svc} --format '{{{{json .State.Health}}}}' 2>/dev/null",
-        ),
-        (
-            "dovecot journal",
-            f"docker exec {svc} journalctl -u dovecot --no-pager -n 30 2>&1",
-        ),
-        (
-            "postfix journal",
-            f"docker exec {svc} journalctl -u postfix --no-pager -n 30 2>&1",
-        ),
-        (
-            "failed systemd units",
-            f"docker exec {svc} systemctl --failed --no-pager 2>&1",
-        ),
-        (
-            "dovecot -n (effective config)",
-            f"docker exec {svc} dovecot -n 2>&1 | tail -40",
-        ),
-        (
-            "mail TLS material",
-            f"docker exec {svc} ls -la /etc/ssl/certs/mailserver.pem"
-            " /etc/ssl/private/mailserver.key 2>&1",
-        ),
-    ]
-    for label, cmd in sections:
-        out.red(f"  --- {label} ---")
-        output = ct.bash_get(cmd)
-        if output:
-            for line in output.strip().splitlines():
-                out.print(f"  {line}")
+def is_cmrelay_image(ct):
+    """True if the deployed image runs cmrelay instead of cmdeploy."""
+    tag = f"{DOCKER_IMAGE_TAG}:latest"
+    return get_image_label(ct, tag, "com.chatmail.cmrelay.version") is not None
 
 
 # -------------------------------------------------------------------
@@ -177,17 +109,13 @@ class DockerDriver(Driver):
     """Deploys chatmail relays via Docker Compose in LXC containers."""
 
     CLI_NAME = "docker"
-    CLI_DOC = "Docker relay management (deploy, pull, logs, ps, shell)."
+    CLI_DOC = "Docker relay management (deploy)."
     DEFAULT_SOURCE_URL = CmdeployDriver.DEFAULT_SOURCE_URL
     REPO_NAME = CmdeployDriver.REPO_NAME
     # --source names a prebuilt image, not a git ref, so deploy does no
     # checkout.  DEFAULT_SOURCE_URL is only used by run_tests to check out the
     # relay repo to match the deployed image.
     SOURCE_IS_GIT_REF = False
-
-    # Overrides the relay git ref used for the run_tests checkout; set by
-    # `test-cmdeploy --relay-ref`.  Default: the SHA from the image label.
-    relay_ref = None
 
     NESTING_CONFIG = {
         "security.nesting": "true",
@@ -229,53 +157,26 @@ class DockerDriver(Driver):
             "help": (
                 "Image to deploy: ghcr:TAG (pull from"
                 f" {GHCR_IMAGE}) or docker:TAG (inject a locally built image"
-                " from the host Docker daemon). Required unless --image is given."
+                " from the host Docker daemon)."
             ),
         }
 
-    @classmethod
-    def add_cli_options(cls, parser, completer=None):
-        super().add_cli_options(parser, completer=completer)
-        parser.add_argument(
-            "--image",
-            metavar="PATH",
-            help="Load a pre-exported image tarball into the relay.",
-        )
-        parser.add_argument(
-            "--compose",
-            default=DEFAULT_COMPOSE_URL,
-            help="docker-compose.yaml URL to fetch (inject path only; default: chatmail/docker main).",
-        )
-
     def configure_from_args(self, args):
-        """Resolve --source/--image into the image the deploy should use.
+        """Resolve --source into the image the deploy should use.
 
         Runs inside the base make_cmd template, so argparse has already
-        guaranteed that source, image and compose exist on *args*.
+        guaranteed that source exists on *args*.
         """
-        self.image_path = args.image
-        self.compose_url = args.compose
         self.ghcr_tag = None
         self.inject_tag = None
 
         source_str = args.source or ""
         if source_str.startswith("ghcr:"):
-            if self.image_path:
-                raise SetupError(
-                    "--image and --source ghcr:TAG are mutually exclusive."
-                )
             self.ghcr_tag = source_str[len("ghcr:") :] or "main"
-            return
-
-        # raises ValueError on a malformed tag, which main() reports
-        self.inject_tag = _parse_inject_tag(source_str)
-        if self.inject_tag and self.image_path:
-            raise SetupError("--image and --source docker:TAG are mutually exclusive.")
-        if not self.inject_tag and not self.image_path:
-            raise SetupError(
-                "Specify an image: --source docker:TAG, --source ghcr:TAG,"
-                " or --image PATH."
-            )
+        elif source_str.startswith("docker:") and len(source_str) > len("docker:"):
+            self.inject_tag = source_str[len("docker:") :]
+        else:
+            raise SetupError("Specify an image: --source docker:TAG or ghcr:TAG.")
 
     @classmethod
     def add_subcommand(cls, subparsers, shared, *, completer=None):
@@ -318,8 +219,6 @@ class DockerDriver(Driver):
     def deploy(self):
         """Deploy chatmail via Docker Compose."""
         self.ct.check_deploy_lock(DOCKER)
-        if not re.fullmatch(r"[a-zA-Z0-9._-]+", self.ct.domain):
-            raise SetupError(f"Unsafe domain value: {self.ct.domain!r}")
         self.ix.write_ssh_config()
 
         dns_ct = self.get_dns_container()
@@ -330,16 +229,17 @@ class DockerDriver(Driver):
         with self.out.section("Installing Docker in relay"):
             ensure_docker(self.ct)
 
-        if self.image_path:
-            self._load_local_image()
-        elif self.ghcr_tag:
+        if self.ghcr_tag:
             with self.out.section(f"Pulling image from GHCR ({self.ghcr_tag})"):
-                sha = pull_image(self.ct, self.ghcr_tag, self.out)
-                if sha is None:
+                if not pull_image(self.ct, self.ghcr_tag, self.out):
                     raise SetupError(f"Failed to pull {GHCR_IMAGE}:{self.ghcr_tag}")
-        elif self.inject_tag:
+        else:
             with self.out.section(f"Injecting image ({self.inject_tag})"):
                 inject_image_from_host(self.ct, self.inject_tag, self.out)
+        if not is_cmrelay_image(self.ct):
+            raise SetupError(
+                "Not a cmrelay image (label com.chatmail.cmrelay.version)."
+            )
 
         with self.out.section("Fetching compose file"):
             self._fetch_compose_file()
@@ -362,39 +262,16 @@ class DockerDriver(Driver):
         with self.out.section("Loading DNS zone"):
             self._load_dns(dns_ct)
 
-        desc = ""
-        if self.ghcr_tag:
-            desc = f"ghcr:{self.ghcr_tag}"
-        elif self.inject_tag:
-            desc = f"docker:{self.inject_tag}"
-        elif self.image_path:
-            desc = f"image:{self.image_path}"
+        desc = f"ghcr:{self.ghcr_tag}" if self.ghcr_tag else f"docker:{self.inject_tag}"
         sha = get_image_label_sha(self.ct, f"{DOCKER_IMAGE_TAG}:latest")
         if sha:
             desc += f" (relay {sha[:12]})"
-        source = SimpleNamespace(description=desc) if desc else None
+        source = SimpleNamespace(description=desc)
         # "dns", not "ipv4": this deploy does full DNS (both set_dns_records
         # calls above plus zone extraction).  Driver.__init__ reads the label
         # back into self.type, and test_cmdeploy_cmd skips cross-relay MX
         # verification for any relay whose type is not "dns".
         self.ct.write_deploy_state(DOCKER, source=source, deploy_type="dns")
-
-    def _load_local_image(self):
-        """Load a pre-exported image tarball into the relay."""
-        with self.out.section(f"Loading image from {self.image_path}"):
-            path = shlex.quote(str(self.image_path))
-            cmd = f"cat {path} | incus exec {self.ct.name} -- docker load"
-            ret = self.out.shell(cmd)
-            if ret:
-                raise SetupError(f"Failed to load image from {self.image_path}")
-            loaded = self.ct.bash(
-                f"docker images {DOCKER_IMAGE_TAG} --format '{{{{.Tag}}}}' | head -1"
-            )
-            if loaded and loaded.strip() != "latest":
-                self.ct.bash(
-                    f"docker tag {DOCKER_IMAGE_TAG}:{loaded.strip()}"
-                    f" {DOCKER_IMAGE_TAG}:latest"
-                )
 
     def _fetch_compose_file(self):
         """Download docker-compose.yaml into the relay; raise SetupError on failure."""
@@ -402,11 +279,10 @@ class DockerDriver(Driver):
         self.ct.bash("mkdir -p /opt/chatmail-docker")
         # apt-helper is always present (part of apt); avoids installing curl/wget.
         result = self.ct.bash_get(
-            f"/usr/lib/apt/apt-helper download-file"
-            f" {shlex.quote(self.compose_url)} {dest} 2>&1"
+            f"/usr/lib/apt/apt-helper download-file {DEFAULT_COMPOSE_URL} {dest} 2>&1"
         )
         if result is None:
-            raise SetupError(f"Failed to fetch compose file from {self.compose_url}")
+            raise SetupError(f"Failed to fetch compose file from {DEFAULT_COMPOSE_URL}")
 
     def _write_host_ini(self):
         """Write chatmail.ini into the relay via the Docker image's Python."""
@@ -415,10 +291,15 @@ class DockerDriver(Driver):
         if self.ct.is_ipv6_disabled:
             overrides["disable_ipv6"] = "True"
         script = make_ini_script(self.ct.domain, ini_path, overrides)
+        # cmrelay's own python, the one that has chatmaild, is in its shebang
+        python = self.ct.bash(
+            f"docker run --rm --entrypoint head {DOCKER_IMAGE_TAG}:latest"
+            f" -1 {CMRELAY_BIN}"
+        ).strip()[2:]
         self.ct.bash(f"""
             mkdir -p /srv/chatmail
             docker run --rm \\
-                --entrypoint /opt/cmdeploy/bin/python3 \\
+                --entrypoint {python} \\
                 -v /srv/chatmail:/srv/chatmail \\
                 {DOCKER_IMAGE_TAG}:latest \\
                 -c "
@@ -457,33 +338,16 @@ OVERRIDE
 
     def _wait_healthy(self, timeout=180, interval=5):
         """Poll Docker healthcheck until healthy or timeout."""
-        since = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         deadline = time.time() + timeout
         while time.time() < deadline:
             status = self.ct.bash_get(
                 f"docker inspect {DOCKER_COMPOSE_SERVICE}"
                 " --format '{{.State.Health.Status}}' 2>/dev/null"
             )
-            s = status.strip() if status else ""
-            if s == "healthy":
+            if status and status.strip() == "healthy":
                 self.out.print("  Container healthy.")
                 return
-            if self.out.verbosity >= 1:
-                new_logs = self.ct.bash_get(
-                    f"docker logs {DOCKER_COMPOSE_SERVICE} --since {since} 2>&1"
-                )
-                if new_logs:
-                    lines = new_logs.splitlines()
-                    if len(lines) > 20:
-                        self.out.print(
-                            f"  [docker] ... ({len(lines) - 20} lines skipped)"
-                        )
-                        lines = lines[-20:]
-                    for line in lines:
-                        self.out.print(f"  [docker] {line}")
-                since = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             time.sleep(interval)
-        dump_docker_diagnostics(self.ct, self.out, tail=80)
         raise SetupError(f"Docker container not healthy after {timeout}s")
 
     def _load_dns(self, dns_ct):
@@ -505,16 +369,16 @@ OVERRIDE
             f"docker cp {tmp} {svc}:/etc/unbound/unbound.conf.d/localchat-forward.conf"
             f" && docker exec {svc} systemctl restart unbound"
         )
-        zone_content = self.ct.bash_do(
-            f"docker exec {svc} cmdeploy dns --ssh-host @local --zonefile /dev/stdout"
+        zone_content = self.ct.bash_get(
+            f"docker exec {svc} sh -c 'cmrelay dns --zonefile /root/chatmail.zone"
+            " >/root/dns.log 2>&1 && cat /root/chatmail.zone'"
         )
-        if zone_content:
-            dns_ct.set_dns_records(self.ct.domain, zone_content)
-        else:
-            # Minimal address record fallback
-            dns_ct.set_dns_records(
-                self.ct.domain, f"{self.ct.domain}. 3600 IN A {self.ct.ipv4}"
-            )
+        if not zone_content:
+            log = self.ct.bash_get(f"docker exec {svc} cat /root/dns.log")
+            raise SetupError(f"cmrelay dns failed in {svc}:\n{log}")
+        dns_ct.set_dns_records(self.ct.domain, zone_content)
+        # same as deploy-cmrelay: pick up the records just published
+        self.ct.bash(f"docker exec {svc} systemctl restart unbound filtermail-incoming")
 
     def _setup_docker_ssh_forwarding(self):
         """Rewrite authorized_keys on the LXC host to forward SSH into Docker.
@@ -557,18 +421,12 @@ OVERRIDE
         exists from a prior deploy, re-checkout if the current SHA differs
         from the image SHA.
 
-        Set ``self.relay_ref`` to override the relay git ref used for the
-        test checkout (default: SHA from the running image).
         """
         with self.out.section("cmdeploytest"):
             self._setup_docker_ssh_forwarding()
             self.bld_ct.write_relay_ssh_config(self.ct)
 
-            ref = (
-                self.relay_ref
-                or get_image_label_sha(self.ct, f"{DOCKER_IMAGE_TAG}:latest")
-                or "main"
-            )
+            ref = get_image_label_sha(self.ct, f"{DOCKER_IMAGE_TAG}:latest") or "main"
             venv_exists = self.bld_ct.bash_get(f"test -d {self.venv_path}") is not None
             if not venv_exists:
                 self.out.print(
@@ -577,6 +435,17 @@ OVERRIDE
                 source = parse_source(f"@{ref}", self.DEFAULT_SOURCE_URL)
                 self.init_builder(source)
 
+            # execnet starts python3 in the container, which the cmrelay image lacks
+            self.ct.bash(
+                f"docker exec {DOCKER_COMPOSE_SERVICE} sh -c 'command -v python3"
+                " || { apt-get update -qq && apt-get install -qq -y"
+                " --no-install-recommends python3; }'"
+            )
+            extra_env = {
+                "CHATMAIL_STATUS_CMD": "cmrelay status",
+                "CHATMAIL_VERSION_COMMIT": ref,
+            }
+
             self.out.print("Preparing chatmail.ini on builder ...")
             write_ini(
                 self.bld_ct,
@@ -584,4 +453,6 @@ OVERRIDE
                 self.ct.domain,
                 disable_ipv6=self.ct.is_ipv6_disabled,
             )
-            return run_test_cmdeploy(self, self.get_test_domain_or_ip(), second_domain)
+            return run_test_cmdeploy(
+                self, self.get_test_domain_or_ip(), second_domain, extra_env
+            )
