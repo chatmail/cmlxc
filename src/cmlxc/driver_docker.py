@@ -744,6 +744,8 @@ OVERRIDE
                 f"docker exec {svc} cmdeploy dns --ssh-host @local --zonefile /dev/stdout"
             )
         if zone_content:
+            if cmrelay and self.ct.ipv6 and "AAAA" not in zone_content:
+                self._print_aaaa_diagnostics()
             verify_dual_stack_zone(self.ct, zone_content)
             dns_ct.set_dns_records(self.ct.domain, zone_content)
             if cmrelay:
@@ -754,6 +756,27 @@ OVERRIDE
         else:
             # Minimal address record fallback
             dns_ct.set_dns_records(self.ct.domain, address_records(self.ct))
+
+    def _print_aaaa_diagnostics(self):
+        # cmrelay asks the authoritative server directly, so repeat its lookups
+        domain = self.ct.domain
+        script = f"""
+            drill() {{ /opt/cmrelay/lib/store/*-ldns-*/bin/drill "$@"; }}
+            set -x
+            grep disable_ipv6 /etc/chatmail/chatmail.ini
+            cat /etc/resolv.conf /proc/net/if_inet6
+            ns=$(drill -Q {domain} NS | grep -v '^;' | head -1)
+            drill {domain} NS
+            drill $ns A
+            drill $ns AAAA
+            drill -Q @$ns {domain} A
+            drill -Q @$ns {domain} AAAA
+            drill -4 -Q @$ns {domain} AAAA
+        """
+        report = self.ct.bash_get(
+            f"docker exec {DOCKER_COMPOSE_SERVICE} bash -c {shlex.quote(script)} 2>&1"
+        )
+        self.out.print(report or "AAAA diagnostics produced no output")
 
     def _setup_docker_ssh_forwarding(self):
         """Rewrite authorized_keys on the LXC host to forward SSH into Docker.
