@@ -23,6 +23,7 @@ from cmlxc.driver_cmdeploy import (
     verify_dual_stack_zone,
     write_ini,
 )
+from cmlxc.driver_cmrelay import CMRELAY_BIN
 from cmlxc.incus import Incus
 
 DOCKER = "docker"
@@ -125,13 +126,23 @@ def pull_image(ct, tag, out):
     return None
 
 
+def get_image_label(ct, tag, label):
+    """Return the value of *label* on image *tag*, or None."""
+    value = ct.bash_get(
+        f"docker inspect {tag} --format '{{{{index .Config.Labels \"{label}\"}}}}'"
+    )
+    return value.strip() if value and value.strip() else None
+
+
 def get_image_label_sha(ct, tag):
     """Read the relay commit SHA from a Docker image's OCI labels."""
-    sha = ct.bash_get(
-        f"docker inspect {tag}"
-        " --format '{{index .Config.Labels \"org.opencontainers.image.revision\"}}'"
-    )
-    return sha.strip() if sha and sha.strip() else None
+    return get_image_label(ct, tag, "org.opencontainers.image.revision")
+
+
+def is_cmrelay_image(ct):
+    """True if the deployed image runs cmrelay instead of cmdeploy."""
+    tag = f"{DOCKER_IMAGE_TAG}:latest"
+    return get_image_label(ct, tag, "com.chatmail.cmrelay.version") is not None
 
 
 def _require_docker_relay(ix, name, out, running=True):
@@ -625,10 +636,17 @@ class DockerDriver(Driver):
         if self.ct.is_ipv6_disabled:
             overrides["disable_ipv6"] = "True"
         script = make_ini_script(self.ct.domain, ini_path, overrides)
+        python = "/opt/cmdeploy/bin/python3"
+        if is_cmrelay_image(self.ct):
+            # cmrelay's own python, the one that has chatmaild, is in its shebang
+            python = self.ct.bash(
+                f"docker run --rm --entrypoint head {DOCKER_IMAGE_TAG}:latest"
+                f" -1 {CMRELAY_BIN}"
+            ).strip()[2:]
         self.ct.bash(f"""
             mkdir -p /srv/chatmail
             docker run --rm \\
-                --entrypoint /opt/cmdeploy/bin/python3 \\
+                --entrypoint {python} \\
                 -v /srv/chatmail:/srv/chatmail \\
                 {DOCKER_IMAGE_TAG}:latest \\
                 -c "
@@ -715,12 +733,24 @@ OVERRIDE
             f"docker cp {tmp} {svc}:/etc/unbound/unbound.conf.d/localchat-forward.conf"
             f" && docker exec {svc} systemctl restart unbound"
         )
-        zone_content = self.ct.bash_do(
-            f"docker exec {svc} cmdeploy dns --ssh-host @local --zonefile /dev/stdout"
-        )
+        cmrelay = is_cmrelay_image(self.ct)
+        if cmrelay:
+            zone_content = self.ct.bash_do(
+                f"docker exec {svc} sh -c 'cmrelay dns --zonefile /root/chatmail.zone"
+                " >/dev/null && cat /root/chatmail.zone'"
+            )
+        else:
+            zone_content = self.ct.bash_do(
+                f"docker exec {svc} cmdeploy dns --ssh-host @local --zonefile /dev/stdout"
+            )
         if zone_content:
             verify_dual_stack_zone(self.ct, zone_content)
             dns_ct.set_dns_records(self.ct.domain, zone_content)
+            if cmrelay:
+                # same as deploy-cmrelay: pick up the records just published
+                self.ct.bash(
+                    f"docker exec {svc} systemctl restart unbound filtermail-incoming"
+                )
         else:
             # Minimal address record fallback
             dns_ct.set_dns_records(self.ct.domain, address_records(self.ct))
@@ -781,6 +811,19 @@ OVERRIDE
                 source = parse_source(f"@{ref}", self.DEFAULT_SOURCE_URL)
                 self.init_builder(source)
 
+            extra_env = None
+            if is_cmrelay_image(self.ct):
+                # execnet starts python3 in the container, which the cmrelay image lacks
+                self.ct.bash(
+                    f"docker exec {DOCKER_COMPOSE_SERVICE} sh -c 'command -v python3"
+                    " || { apt-get update -qq && apt-get install -qq -y"
+                    " --no-install-recommends python3; }'"
+                )
+                extra_env = {
+                    "CHATMAIL_STATUS_CMD": "cmrelay status",
+                    "CHATMAIL_VERSION_COMMIT": ref,
+                }
+
             self.out.print("Preparing chatmail.ini on builder ...")
             write_ini(
                 self.bld_ct,
@@ -788,4 +831,6 @@ OVERRIDE
                 self.ct.domain,
                 disable_ipv6=self.ct.is_ipv6_disabled,
             )
-            return run_test_cmdeploy(self, self.get_test_domain_or_ip(), second_domain)
+            return run_test_cmdeploy(
+                self, self.get_test_domain_or_ip(), second_domain, extra_env
+            )
