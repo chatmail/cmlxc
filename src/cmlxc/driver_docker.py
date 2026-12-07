@@ -734,11 +734,16 @@ OVERRIDE
             f" && docker exec {svc} systemctl restart unbound"
         )
         cmrelay = is_cmrelay_image(self.ct)
+        self.out.print(f"  zone export via {'cmrelay' if cmrelay else 'cmdeploy'}")
         if cmrelay:
-            zone_content = self.ct.bash_do(
+            zone_content = self.ct.bash_get(
                 f"docker exec {svc} sh -c 'cmrelay dns --zonefile /root/chatmail.zone"
-                " >/dev/null && cat /root/chatmail.zone'"
+                " >/root/dns.log 2>&1 && cat /root/chatmail.zone'"
             )
+            if not zone_content:
+                log = self.ct.bash_get(f"docker exec {svc} cat /root/dns.log")
+                self._print_aaaa_diagnostics()
+                raise SetupError(f"cmrelay dns failed in {svc}:\n{log}")
         else:
             zone_content = self.ct.bash_do(
                 f"docker exec {svc} cmdeploy dns --ssh-host @local --zonefile /dev/stdout"
