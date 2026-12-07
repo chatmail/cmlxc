@@ -744,8 +744,10 @@ OVERRIDE
                 f"docker exec {svc} cmdeploy dns --ssh-host @local --zonefile /dev/stdout"
             )
         if zone_content:
-            if cmrelay and self.ct.ipv6 and "AAAA" not in zone_content:
-                self._print_aaaa_diagnostics()
+            if cmrelay:
+                self.out.print(zone_content)
+                if " A " not in zone_content or "AAAA" not in zone_content:
+                    self._print_aaaa_diagnostics()
             verify_dual_stack_zone(self.ct, zone_content)
             dns_ct.set_dns_records(self.ct.domain, zone_content)
             if cmrelay:
