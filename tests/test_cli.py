@@ -76,6 +76,7 @@ def test_ini_overrides_disable_ipv6():
     [
         ("v2.23.0", "amd64", "madmail-linux-amd64-musl"),
         ("v2.23.0", "arm64", "madmail-linux-arm64-musl"),
+        ("v2.23.0-unstable", "amd64", "madmail-linux-amd64-musl"),
         # not a plain release tag -> build from source
         ("v2.23.0-dirty", "amd64", None),
         ("v2.23.0-4-gabc1234", "amd64", None),
@@ -89,7 +90,7 @@ def test_release_asset_url(tag, arch, expected_asset):
     if expected_asset is None:
         assert url is None
     else:
-        assert url.endswith(f"/v2.23.0/{expected_asset}")
+        assert url.endswith(f"/{tag}/{expected_asset}")
 
 
 @pytest.mark.parametrize(
