@@ -18,7 +18,8 @@ RELEASE_ARCHES = ("amd64", "arm64")
 
 def release_asset_url(tag, arch):
     """Return the musl release asset URL, or None if tag/arch has no asset."""
-    if not RELEASED_TAG_RE.match(tag or "") or arch not in RELEASE_ARCHES:
+    base = (tag or "").removesuffix("-unstable")
+    if not RELEASED_TAG_RE.match(base) or arch not in RELEASE_ARCHES:
         return None
     asset = f"madmail-linux-{arch}-musl"
     return f"https://github.com/themadorg/madmail/releases/download/{tag}/{asset}"
@@ -32,7 +33,7 @@ class MadmailDriver(Driver):
     DEFAULT_SOURCE_URL = "https://github.com/themadorg/madmail.git"
     REQUIRED_SOURCE_PATHS = ["Cargo.toml", "Makefile"]
     REPO_NAME = "madmail"
-    DEFAULT_REF = "v2.42.0"
+    DEFAULT_REF = "v2.48.0-unstable"
     type = "ipv4"
 
     @classmethod
