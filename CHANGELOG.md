@@ -1,4 +1,14 @@
 
+## [0.18.2] - 2026-12-14
+
+### Features / Changes
+
+- add @latest source form, resolving the newest release tag.
+
+### Miscellaneous Tasks
+
+- madmail: use 2.48.0-unstable as baseline for now.
+
 ## [0.18.1] - 2026-11-27
 
 ### Fixes
