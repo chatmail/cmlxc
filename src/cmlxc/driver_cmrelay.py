@@ -54,7 +54,7 @@ class CmrelayDriver(Driver):
     CLI_NAME = "deploy-cmrelay"
     CLI_DOC = "Deploy a relay from a cmrelay single-file installer."
     DEFAULT_SOURCE_URL = "https://github.com/hpk42/cmrelay.git"
-    DEFAULT_REF = "v0.6.0"
+    DEFAULT_REF = "v0.7.0"
     REPO_NAME = CMRELAY
     REQUIRED_SOURCE_PATHS = ["installer/flake.nix", "host/cmrelay"]
 
