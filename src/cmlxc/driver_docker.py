@@ -369,6 +369,12 @@ OVERRIDE
             f"docker cp {tmp} {svc}:/etc/unbound/unbound.conf.d/localchat-forward.conf"
             f" && docker exec {svc} systemctl restart unbound"
         )
+        # the deploy's fallback 9.9.9.9 answers NXDOMAIN for localchat;
+        # write in place because docker bind-mounts resolv.conf
+        self.ct.bash(
+            f"docker exec {svc} sh -c"
+            f" 'printf \"nameserver {dns_ct.ipv4}\\n\" >/etc/resolv.conf'"
+        )
         zone_content = self.ct.bash_get(
             f"docker exec {svc} sh -c 'cmrelay dns --zonefile /root/chatmail.zone"
             " >/root/dns.log 2>&1 && cat /root/chatmail.zone'"
