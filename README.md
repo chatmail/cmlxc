@@ -72,6 +72,12 @@ Examples with local checkouts or feature branches:
 Each `deploy-*` invocation initialises the driver's source in the
 builder (wipe-and-reclone).
 
+`deploy-docker` takes a cmrelay-based Docker image and runs it with the
+Compose file of [chatmail/docker](https://github.com/chatmail/docker):
+
+    cmlxc deploy-docker --source ghcr:cmrelay dk0                  # pull from GHCR
+    cmlxc deploy-docker --source docker:chatmail-relay:latest dk0  # inject from host Docker
+
 
 **Run integration tests** inside the builder:
 
@@ -178,6 +184,10 @@ builder init, and deploy orchestration.
 - **madmail** -- builds the `maddy` Go binary inside the builder,
   pushes it via SCP and runs `madmail install --simple --ip <IP>`.
   No DNS entries are needed.
+
+- **docker** -- installs Docker in the relay and runs the image with
+  Docker Compose. `test-cmdeploy` forwards the relay's SSH into the
+  `chatmail` service, so `ssh root@dk0.localchat` lands there from then on.
 
 
 ## Releasing

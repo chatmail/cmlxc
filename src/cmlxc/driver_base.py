@@ -106,6 +106,7 @@ class Driver:
     REQUIRED_SOURCE_PATHS: list[str] = []
     DEFAULT_REF: str = "main"
     type: str = "dns"
+    SOURCE_ARG: dict | None = None
 
     def __init__(self, ct, out):
         self.ct = ct
@@ -157,14 +158,15 @@ class Driver:
     @classmethod
     def add_cli_options(cls, parser, completer=None):
         """Register ``deploy-*`` CLI options on *parser*."""
-        parser.add_argument(
-            "--source",
-            default=f"@{cls.DEFAULT_REF}",
-            metavar="SOURCE",
-            help=(
+        git_ref_arg = {
+            "default": f"@{cls.DEFAULT_REF}",
+            "help": (
                 "Driver source: @ref (branch, tag), @latest (newest release tag),"
                 f" /path, ./path, or URL@ref (default: @{cls.DEFAULT_REF})."
             ),
+        }
+        parser.add_argument(
+            "--source", metavar="SOURCE", **(cls.SOURCE_ARG or git_ref_arg)
         )
         action = parser.add_argument(
             "name",
@@ -340,16 +342,19 @@ class Driver:
             if not driver.get_builder():
                 return 1
 
-            source = parse_source(args.source, cls.DEFAULT_SOURCE_URL)
-            if not driver.check_local_source(source):
-                return 1
+            source = None
+            if cls.SOURCE_ARG is None:
+                source = parse_source(args.source, cls.DEFAULT_SOURCE_URL)
+                if not driver.check_local_source(source):
+                    return 1
 
             driver.configure_from_args(args)
 
             out.print(f"cmlxc {__version__}")
-            with out.section(f"Preparing {cls.CLI_NAME} source in builder"):
-                out.print(f"  Source: {source.description}")
-                driver.init_builder(source=source)
+            if source is not None:
+                with out.section(f"Preparing {cls.CLI_NAME} source in builder"):
+                    out.print(f"  Source: {source.description}")
+                    driver.init_builder(source=source)
 
             driver.run_deploy(
                 source=source,
