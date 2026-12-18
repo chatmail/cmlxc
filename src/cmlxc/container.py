@@ -51,7 +51,8 @@ class SetupError(Exception):
 
 def _extract_ip(net_data, family="inet"):
     for iface_name, iface in net_data.items():
-        if iface_name == "lo":
+        # docker0 is the bridge of a Docker daemon inside the container
+        if iface_name in ("lo", "docker0"):
             continue
         for addr in iface.get("addresses", []):
             if addr["family"] == family and addr["scope"] == "global":
