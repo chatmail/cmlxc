@@ -69,11 +69,6 @@ class CmrelayDriver(Driver):
             help="Push this local installer file instead of downloading or building one.",
         )
 
-    def __init__(self, ct, out):
-        super().__init__(ct, out)
-        self.relay = CmdeployDriver(ct, out)
-        self.relay.type = self.type
-
     def configure_from_args(self, args):
         self.payload = getattr(args, "payload", None)
 
@@ -193,24 +188,27 @@ class CmrelayDriver(Driver):
 
     def run_tests(self, second_domain=None):
         """Run chatmail/relay's tests at the commit this relay carries."""
-        relay = self.relay
-        relay.bld_ct = self.bld_ct
         marker = self.ct.bash("cat /etc/chatmail-version", check=False) or ""
         commit = marker.split()[0] if marker.split() else ""
         if not re.fullmatch(r"[0-9a-f]{40}", commit):
             raise SetupError(
                 f"no chatmail/relay commit in {self.ct.shortname}'s /etc/chatmail-version"
             )
-        head = self.bld_ct.bash(f"git -C {relay.repo_path} rev-parse HEAD", check=False)
-        has_venv = self.bld_ct.bash(
-            f"test -x {relay.venv_path}/bin/pytest", check=False
+        return run_tests_at(self, commit, second_domain)
+
+
+def run_tests_at(driver, commit, second_domain=None):
+    """Run cmdeploy tests at commit against a cmrelay relay."""
+    relay = CmdeployDriver(driver.ct, driver.out)
+    relay.bld_ct = driver.bld_ct
+    head = relay.bld_ct.bash(f"git -C {relay.repo_path} rev-parse HEAD", check=False)
+    has_venv = relay.bld_ct.bash(f"test -x {relay.venv_path}/bin/pytest", check=False)
+    if (head or "").strip() != commit or has_venv is None:
+        relay.init_builder(
+            parse_source(f"@{commit}", CmdeployDriver.DEFAULT_SOURCE_URL)
         )
-        if (head or "").strip() != commit or has_venv is None:
-            relay.init_builder(
-                parse_source(f"@{commit}", CmdeployDriver.DEFAULT_SOURCE_URL)
-            )
-        extra_env = {
-            "CHATMAIL_STATUS_CMD": f"{CMRELAY_BIN} status",
-            "CHATMAIL_VERSION_COMMIT": commit,
-        }
-        return relay.run_tests(second_domain=second_domain, extra_env=extra_env)
+    extra_env = {
+        "CHATMAIL_STATUS_CMD": f"{CMRELAY_BIN} status",
+        "CHATMAIL_VERSION_COMMIT": commit,
+    }
+    return relay.run_tests(second_domain=second_domain, extra_env=extra_env)
