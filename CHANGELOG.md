@@ -1,4 +1,17 @@
 
+## [0.18.3] - 2026-12-21
+
+### Fixes
+
+- relay: make sure a proper iroh relay is set for a cmrelay/cmdeploy relays.
+
+### Miscellaneous Tasks
+
+- default to madmail 2.49.0 and cmrelay 0.7.0.
+- use madmail v2.49.2 which fixes its own test suite against recent core.
+- fix deltachat-rpc-client/server version for mini-test.
+
+
 ## [0.18.2] - 2026-12-14
 
 ### Features / Changes
