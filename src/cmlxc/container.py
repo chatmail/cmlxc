@@ -27,6 +27,8 @@ LABEL_DEPLOY_TYPE = "user.localchat-deploy-type"
 # SSH and Domain config
 SSH_KEY_NAME = "id_localchat"
 DOMAIN_SUFFIX = ".localchat"
+# deltachat-rpc-client and -server in the builder's minitest-venv
+RPC_VERSION = "2.73.0"
 
 # Image names
 UPSTREAM_IMAGE = "images:debian/12"
@@ -486,20 +488,21 @@ class BuilderContainer(Container):
         """)
 
     def install_deps(self):
-        self.bash("""
+        self.bash(f"""
             if ! command -v git >/dev/null 2>&1 || ! command -v make >/dev/null 2>&1; then
                 apt-get -o DPkg::Lock::Timeout=60 update
                 DEBIAN_FRONTEND=noninteractive apt-get install -y \
                     python3-venv git gcc make python3-dev rsync
                 apt-get clean && rm -rf /var/lib/apt/lists/*
             fi
-            if [ ! -d /root/minitest-venv ]; then
+            if ! /root/minitest-venv/bin/pip show deltachat-rpc-client 2>/dev/null \\
+                | grep -qx "Version: {RPC_VERSION}"; then
                 python3 -m venv /root/minitest-venv
                 /root/minitest-venv/bin/pip install \
                     pytest \
                     pytest-xdist \
-                    deltachat-rpc-client \
-                    deltachat-rpc-server \
+                    deltachat-rpc-client=={RPC_VERSION} \
+                    deltachat-rpc-server=={RPC_VERSION} \
                     imap-tools \
                     requests \
                     python-dotenv \
