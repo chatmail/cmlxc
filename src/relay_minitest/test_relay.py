@@ -3,6 +3,8 @@ import imaplib
 import ipaddress
 import smtplib
 import ssl
+import threading
+import zipfile
 from email.mime.text import MIMEText
 
 import pytest
@@ -39,6 +41,29 @@ class TestSingleRelay:
         lp.sec("ac2: wait for receive")
         msg2 = ac2.wait_for_incoming_msg()
         assert msg2.get_snapshot().text == "."
+
+    def test_realtime_over_the_relays_iroh_relay(self, cmfactory, tmp_path, lp):
+        xdc = tmp_path / "app.xdc"
+        with zipfile.ZipFile(xdc, "w") as z:
+            z.writestr("index.html", "<html></html>")
+        ac1, ac2 = cmfactory.get_online_accounts(2)
+        msg1 = cmfactory.get_accepted_chat(ac1, ac2).send_message(file=str(xdc))
+        msg2 = ac2.wait_for_incoming_msg()
+
+        lp.sec("both advertise realtime, ac1 sends until ac2 gets data")
+        msg1.send_webxdc_realtime_advertisement()
+        msg2.send_webxdc_realtime_advertisement()
+        got = []
+        waiter = threading.Thread(
+            target=lambda: got.append(ac2.wait_for_realtime_data(msg2.id)), daemon=True
+        )
+        waiter.start()
+        for _ in range(60):
+            msg1.send_webxdc_realtime_data(b"ping")
+            waiter.join(1)
+            if got:
+                break
+        assert got == [b"ping"], "no realtime data: is the iroh relay reachable?"
 
 
 class TestMultiRelay:

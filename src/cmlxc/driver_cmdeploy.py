@@ -150,6 +150,10 @@ class CmdeployDriver(Driver):
             self.out.print(f"Configuring localchat DNS for {self.ct.shortname} ...")
             self.ct.setup_resolvconf_localchat_nameserver(dns_ct.ipv4)
             self.ct.setup_unbound_localchat_forwarder(dns_ct.ipv4)
+            iroh = f"iroh_relay = http://{domain}:3340"
+            ini = "/usr/local/lib/chatmaild/chatmail.ini"
+            self.ct.bash(f"sed -i 's|^# *iroh_relay =.*|{iroh}|' {ini}")
+            self.ct.bash("systemctl restart chatmail-metadata")
 
         if self.type == "dns":
             with self.out.section(f"Loading DNS zone: {self.ct.shortname}"):
