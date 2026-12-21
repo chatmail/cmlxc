@@ -33,7 +33,7 @@ class MadmailDriver(Driver):
     DEFAULT_SOURCE_URL = "https://github.com/themadorg/madmail.git"
     REQUIRED_SOURCE_PATHS = ["Cargo.toml", "Makefile"]
     REPO_NAME = "madmail"
-    DEFAULT_REF = "v2.49.0"
+    DEFAULT_REF = "v2.49.2"
     type = "ipv4"
 
     @classmethod

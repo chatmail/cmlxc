@@ -11,13 +11,13 @@ jobs:
     with:
       cmlxc_commands: |
         cmlxc init
-        cmlxc deploy-cmdeploy --source @main fulltest0
-        cmlxc deploy-cmdeploy --source @main fulltest1
+        cmlxc deploy-cmrelay --source @main fulltest0
+        cmlxc deploy-cmrelay --source @main fulltest1
         cmlxc test-mini fulltest0
         cmlxc test-cmdeploy fulltest0 fulltest1
         cmlxc stop fulltest0 fulltest1
         cmlxc destroy fulltest1
-        cmlxc deploy-cmdeploy --type ipv4 --source @main fulltest-ip0
+        cmlxc deploy-cmrelay --ipv4-only --source @main fulltest-ip0
         cmlxc test-mini fulltest-ip0
         cmlxc test-cmdeploy fulltest-ip0
         cmlxc deploy-madmail --source @main fulltest-mad0
