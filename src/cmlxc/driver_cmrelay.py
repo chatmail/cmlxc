@@ -190,6 +190,12 @@ class CmrelayDriver(Driver):
         )
         if self.out.shell(deploy):
             raise SetupError(f"cmrelay deploy failed on {self.ct.shortname}")
+        # Realtime needs the relay's iroh-relay by address, in plain HTTP:
+        # https://iroh.<domain> neither resolves nor passes iroh's certificate check.
+        # Set only now, as an iroh_relay the deploy sees turns the relay's own off.
+        iroh = f"iroh_relay = http://{domain}:3340"
+        self.ct.bash(f"sed -i 's|^# *iroh_relay =.*|{iroh}|' {INSTALLED_INI}")
+        self.ct.bash("systemctl restart chatmail-metadata")
 
     def run_tests(self, second_domain=None):
         """Run chatmail/relay's tests at the commit this relay carries."""
