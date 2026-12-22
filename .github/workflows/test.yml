@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
     - name: Checkout cmlxc
@@ -45,7 +45,9 @@ jobs:
         uv venv
         uv pip install -e . pytest
 
+    # Self-hosted runners rebuild the images faster than they upload them.
     - name: Cache Incus images
+      if: runner.environment == 'github-hosted'
       id: cache-images
       uses: actions/cache@v6
       with:
@@ -76,7 +78,7 @@ jobs:
       run: uv run --no-sync pytest tests/fullrun.py
 
     - name: Export images for cache
-      if: always() && steps.cache-images.outputs.cache-hit != 'true'
+      if: always() && runner.environment == 'github-hosted' && steps.cache-images.outputs.cache-hit != 'true'
       run: |
         mkdir -p /tmp/incus-cache
         # Export the builder as a reusable image if it's running
