@@ -30,6 +30,8 @@ DOMAIN_SUFFIX = ".localchat"
 # deltachat-rpc-client and -server in the builder's minitest-venv
 RPC_VERSION = "2.73.0"
 
+IROH_DROPIN = "/etc/systemd/system/chatmail-metadata.service.d/http-iroh.conf"
+
 # Image names
 UPSTREAM_IMAGE = "images:debian/12"
 BASE_IMAGE_ALIAS = "localchat-base"
@@ -450,6 +452,26 @@ class RelayContainer(Container):
             systemctl disable --now systemd-resolved 2>/dev/null || true
             rm -f /etc/resolv.conf
             printf 'nameserver {dns_ip}\\n' >/etc/resolv.conf
+        """)
+
+    def announce_http_iroh(self, addr):
+        """Let chatmail-metadata announce the relay's iroh-relay in plain HTTP.
+
+        Iroh rejects the self-signed certificate behind https://<domain>.
+        chatmail.ini stays as it is: a deploy would take an iroh_relay in it
+        for an external one and turn the relay's own off.
+        """
+        self.bash(f"""
+            ini=/opt/cmrelay/chatmail.ini
+            [ -f $ini ] || ini=/usr/local/lib/chatmaild/chatmail.ini
+            [ -f $ini ] || exit 0
+            iroh="iroh_relay = http://{addr}:3340"
+            sed "s|^# *iroh_relay =.*|$iroh|" $ini >/etc/http-iroh.ini
+            mkdir -p $(dirname {IROH_DROPIN})
+            bind="BindReadOnlyPaths=/etc/http-iroh.ini:$ini"
+            printf '[Service]\\n%s\\n' "$bind" >{IROH_DROPIN}
+            systemctl daemon-reload
+            systemctl restart chatmail-metadata
         """)
 
     def setup_unbound_localchat_forwarder(self, dns_ip):

@@ -8,7 +8,7 @@ import shlex
 import time
 from pathlib import Path
 
-from cmlxc.container import SetupError
+from cmlxc.container import IROH_DROPIN, SetupError
 from cmlxc.driver_base import Driver
 
 CMDEPLOY = "cmdeploy"
@@ -144,16 +144,16 @@ class CmdeployDriver(Driver):
             write_ini(
                 self.bld_ct, self.ct, domain, disable_ipv6=self.ct.is_ipv6_disabled
             )
+            # One from before a hand-back names /opt/cmrelay/chatmail.ini,
+            # which systemd would create empty.
+            self.ct.bash(f"rm -f {IROH_DROPIN} && systemctl daemon-reload")
             self._run_cmdeploy("run", "--skip-dns-check")
 
             # Reconfigure DNS for localchat after cmdeploy overwrote resolv.conf.
             self.out.print(f"Configuring localchat DNS for {self.ct.shortname} ...")
             self.ct.setup_resolvconf_localchat_nameserver(dns_ct.ipv4)
             self.ct.setup_unbound_localchat_forwarder(dns_ct.ipv4)
-            iroh = f"iroh_relay = http://{domain}:3340"
-            ini = "/usr/local/lib/chatmaild/chatmail.ini"
-            self.ct.bash(f"sed -i 's|^# *iroh_relay =.*|{iroh}|' {ini}")
-            self.ct.bash("systemctl restart chatmail-metadata")
+            self.ct.announce_http_iroh(domain)
 
         if self.type == "dns":
             with self.out.section(f"Loading DNS zone: {self.ct.shortname}"):

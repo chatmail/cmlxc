@@ -87,6 +87,9 @@ def test_cm_deploy_type():
 
 def test_mini_cmdeploy():
     cmlxc("test-mini", CT0)
+    ct0 = Incus(Out()).get_relay_container(CT0)
+    ini = ct0.bash("cat /usr/local/lib/chatmaild/chatmail.ini")
+    assert "\niroh_relay" not in ini
 
 
 def test_cm_test():
