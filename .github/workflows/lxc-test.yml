@@ -21,7 +21,7 @@ on:
 
 jobs:
   plan:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     outputs:
       count: ${{ steps.parse.outputs.count }}
       cmd1: ${{ steps.parse.outputs.cmd1 }}
@@ -53,7 +53,7 @@ jobs:
 
   lxc-test:
     needs: plan
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - name: Checkout caller repository
@@ -87,7 +87,9 @@ jobs:
           uv tool install ./cmlxc
           uv --color never tool dir --bin >> "$GITHUB_PATH"
 
+      # Self-hosted runners rebuild the images faster than they upload them.
       - name: Cache Incus images
+        if: runner.environment == 'github-hosted'
         id: cache-images
         uses: actions/cache@v6
         with:
@@ -179,7 +181,7 @@ jobs:
           done
 
       - name: Export images for cache
-        if: always() && steps.cache-images.outputs.cache-hit != 'true'
+        if: always() && runner.environment == 'github-hosted' && steps.cache-images.outputs.cache-hit != 'true'
         run: |
           mkdir -p /tmp/incus-cache
           if incus list -c n --format csv | grep -q builder-localchat; then
