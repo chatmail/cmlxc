@@ -58,6 +58,11 @@ def test_extract_ip():
     assert _extract_ip(link_only) is None
     # empty dict → None
     assert _extract_ip({}) is None
+    # docker0 of a Docker relay sorts before eth0
+    docker0 = {
+        "addresses": [{"family": "inet", "address": "172.17.0.1", "scope": "global"}]
+    }
+    assert _extract_ip({"docker0": docker0, "eth0": net["eth0"]}) == "10.0.0.5"
 
 
 def test_is_ip_address():
