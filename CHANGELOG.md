@@ -1,4 +1,11 @@
 
+## [0.18.4] - 2026-12-22
+
+### Fixes
+
+- announce the local http iroh relay without editing chatmail.ini.
+
+
 ## [0.18.3] - 2026-12-21
 
 ### Fixes
