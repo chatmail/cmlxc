@@ -404,6 +404,9 @@ def test_mini_cmd(args, out):
         out.print("Syncing test files ...")
         bld_ct.sync_mini_tests(test_dir)
 
+        if not _is_ip_address(args.relay):
+            # again after the deploy, as a take-over moves chatmail.ini
+            ix.get_relay_container(args.relay).announce_http_iroh(relay1)
         out.print(f"Running tests against {relay1} ...")
         ret = bld_ct.run_mini_tests(relay1, relay2, out)
         if ret:
