@@ -130,6 +130,7 @@ class CmrelayDriver(Driver):
         dns_ct = self.get_dns_container()
         # A cached base image carries the nameservers of the host that built it.
         self.ct.setup_resolvconf_localchat_nameserver(dns_ct.ipv4)
+        self.ct.push_unbound_forwarder(dns_ct.ipv4, dns_ct.get_dnssec_upstreams())
         domain = self.get_test_domain_or_ip()
         dns_ct.set_dns_records(domain, f"{domain}. 3600 IN A {self.ct.ipv4}")
 
@@ -139,7 +140,7 @@ class CmrelayDriver(Driver):
             # the deploy points resolv.conf at its own unbound
             self.out.print(f"Configuring localchat DNS for {self.ct.shortname} ...")
             self.ct.setup_resolvconf_localchat_nameserver(dns_ct.ipv4)
-            self.ct.setup_unbound_localchat_forwarder(dns_ct.ipv4)
+            self.ct.setup_unbound_resolver(dns_ct.ipv4)
 
         with self.out.section(f"Loading DNS zone: {self.ct.shortname}"):
             zone_path = "/root/chatmail.zone"

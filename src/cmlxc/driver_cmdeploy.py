@@ -131,6 +131,7 @@ class CmdeployDriver(Driver):
         dns_ct = self.get_dns_container()
         # A cached base image carries the nameservers of the host that built it.
         self.ct.setup_resolvconf_localchat_nameserver(dns_ct.ipv4)
+        self.ct.push_unbound_forwarder(dns_ct.ipv4, dns_ct.get_dnssec_upstreams())
 
         domain = self.get_test_domain_or_ip()
         if self.type == "dns":
@@ -152,7 +153,7 @@ class CmdeployDriver(Driver):
             # Reconfigure DNS for localchat after cmdeploy overwrote resolv.conf.
             self.out.print(f"Configuring localchat DNS for {self.ct.shortname} ...")
             self.ct.setup_resolvconf_localchat_nameserver(dns_ct.ipv4)
-            self.ct.setup_unbound_localchat_forwarder(dns_ct.ipv4)
+            self.ct.setup_unbound_resolver(dns_ct.ipv4)
             self.ct.announce_http_iroh(domain)
 
         if self.type == "dns":
