@@ -474,8 +474,18 @@ class RelayContainer(Container):
             systemctl restart chatmail-metadata
         """)
 
-    def setup_unbound_localchat_forwarder(self, dns_ip):
+    def push_unbound_forwarder(self, dns_ip, upstreams):
+        """Have unbound ask dns_ip for .localchat and upstreams for the rest.
+
+        Written before a deploy, since the relay's unbound runs during it.
+        Without upstreams unbound asks the internet's root servers itself.
+        """
         self.bash("mkdir -p /etc/unbound/unbound.conf.d")
+        root_zone = "".join(f"\n              forward-addr: {ns}" for ns in upstreams)
+        if root_zone:
+            root_zone = f"""
+            forward-zone:
+              name: "."{root_zone}"""
         ip6_line = "  do-ip6: no" if not self.ipv6 else ""
         self.push_file_content(
             "/etc/unbound/unbound.conf.d/localchat-forward.conf",
@@ -487,8 +497,11 @@ class RelayContainer(Container):
             forward-zone:
               name: "localchat"
               forward-addr: {dns_ip}
+            {root_zone}
             """,
         )
+
+    def setup_unbound_resolver(self, dns_ip):
         self.bash("systemctl restart unbound || true")
         self.bash(
             "printf 'nameserver 127.0.0.1\\n' | cat - /etc/resolv.conf > /etc/resolv.conf.tmp && mv /etc/resolv.conf.tmp /etc/resolv.conf"
@@ -667,6 +680,15 @@ class DNSContainer(Container):
         """Run ``pdnsutil <args>`` inside the DNS container."""
         return self.run_cmd("pdnsutil", *args, check=check)
 
+    def get_dnssec_upstreams(self):
+        """Return the host's nameservers that hand on the signatures unbound validates."""
+        query = ("dig", "+dnssec", "+time=3", "+tries=1", "org", "DS")
+        return [
+            ns
+            for ns in self.incus.get_host_nameservers()
+            if "RRSIG" in (self.run_cmd(*query, f"@{ns}", check=False) or "")
+        ]
+
     def restart_services(self):
         self.bash("""
             systemctl restart pdns
@@ -737,10 +759,10 @@ class DNSContainer(Container):
 
         self.push_file_content(
             "/etc/powerdns/recursor.conf",
-            """
+            f"""
             local-address=0.0.0.0
             local-port=53
-            forward-zones-recurse=localchat=127.0.0.1:5353
+            forward-zones-recurse=localchat=127.0.0.1:5353,.={";".join(host_ns)}
             allow-from=0.0.0.0/0
             dont-query=
             dnssec=off
