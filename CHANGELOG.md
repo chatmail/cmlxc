@@ -1,4 +1,15 @@
 
+## [0.18.5] - 2026-12-25
+
+### CI
+
+- use merl1 runners.
+
+### Fixes
+
+- have test relays forward DNS queries to the host's nameservers.
+
+
 ## [0.18.4] - 2026-12-22
 
 ### Fixes
